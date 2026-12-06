@@ -21,7 +21,7 @@ export const state = {
   tabs: [],
   /** Tab whose lists the board shows. @type {string | null} */
   activeTabId: null,
-  /** @type {List[]} */
+  /** Display order within each tab. @type {List[]} */
   lists: [],
   /** @type {Task[]} */
   tasks: [],

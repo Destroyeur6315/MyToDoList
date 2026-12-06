@@ -33,11 +33,12 @@ function createBoardRepository(db) {
     deleteTabLists: db.prepare('DELETE FROM lists WHERE user_id = ? AND tab_id = ?'),
     deleteAllTabs: db.prepare('DELETE FROM tabs WHERE user_id = ?'),
 
-    allLists: db.prepare(`SELECT ${LIST_COLUMNS} FROM lists WHERE user_id = ? ORDER BY created_at ASC`),
+    allLists: db.prepare(`SELECT ${LIST_COLUMNS} FROM lists WHERE user_id = ? ORDER BY position ASC, created_at ASC`),
     countLists: db.prepare('SELECT COUNT(*) AS count FROM lists WHERE user_id = ?'),
+    nextListPosition: db.prepare('SELECT COALESCE(MAX(position) + 1, 0) AS position FROM lists WHERE user_id = ?'),
     findList: db.prepare(`SELECT ${LIST_COLUMNS} FROM lists WHERE user_id = ? AND id = ?`),
-    insertList: db.prepare(`INSERT INTO lists (user_id, id, tab_id, name, archived, archived_at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`),
+    insertList: db.prepare(`INSERT INTO lists (user_id, id, tab_id, name, archived, archived_at, created_at, position)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
     updateList: db.prepare(`UPDATE lists SET tab_id = ?, name = ?, archived = ?, archived_at = ?
       WHERE user_id = ? AND id = ?`),
     deleteList: db.prepare('DELETE FROM lists WHERE user_id = ? AND id = ?'),
@@ -84,8 +85,8 @@ function createBoardRepository(db) {
 
   const insertTab = (userId, t, position) =>
     statements.insertTab.run(userId, t.id, t.name, position, t.createdAt);
-  const insertList = (userId, l) =>
-    statements.insertList.run(userId, l.id, l.tabId, l.name, Number(l.archived), l.archivedAt, l.createdAt);
+  const insertList = (userId, l, position) =>
+    statements.insertList.run(userId, l.id, l.tabId, l.name, Number(l.archived), l.archivedAt, l.createdAt, position);
 
   /** Rewrites positions 0..n-1 following the order of `tabIds`. */
   const writeTabOrder = (userId, tabIds) =>
@@ -109,7 +110,7 @@ function createBoardRepository(db) {
 
     /**
      * Replaces the whole board if `expectedRevision` is still current.
-     * Tabs are stored in the order of the `tabs` array (leftmost first).
+     * Tabs and lists keep the display order of their respective arrays.
      * @returns {boolean} `false` when the revision is stale (concurrent edit).
      */
     replaceState(userId, expectedRevision, { tabs, lists, tasks }) {
@@ -120,7 +121,7 @@ function createBoardRepository(db) {
         statements.deleteAllLists.run(userId);
         statements.deleteAllTabs.run(userId);
         tabs.forEach((tab, position) => insertTab(userId, tab, position));
-        for (const list of lists) insertList(userId, list);
+        lists.forEach((list, position) => insertList(userId, list, position));
         for (const task of tasks) insertTask(userId, task);
         bump(userId);
         return true;
@@ -185,7 +186,10 @@ function createBoardRepository(db) {
     listExists: (userId, id) => Boolean(statements.findList.get(userId, id)),
     /** @returns {boolean} `false` when the user already has `maxLists` lists. */
     createList: (userId, list, maxLists) =>
-      insertWithinQuota(statements.countLists, maxLists, userId, () => insertList(userId, list)),
+      insertWithinQuota(statements.countLists, maxLists, userId, () => {
+        const { position } = statements.nextListPosition.get(userId);
+        insertList(userId, list, position);
+      }),
     updateList: (userId, l) => write(userId, () =>
       statements.updateList.run(l.tabId, l.name, Number(l.archived), l.archivedAt, userId, l.id)),
     /** Tasks of the list are removed by `ON DELETE CASCADE`. */

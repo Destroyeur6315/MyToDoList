@@ -243,6 +243,9 @@ export function listCard(list, animate = true) {
   const skin = stats.complete ? 'bg-surface2 border-line' : 'bg-surface border-line';
   return `<article id="list-${escapeHtml(list.id)}" data-list-card="${escapeHtml(list.id)}" class="${animate ? 'fade-in ' : ''}flex flex-col rounded-xl2 border p-4 transition ${skin}">`
     + '<div class="flex items-start gap-2">'
+    + `<button type="button" data-list-drag-handle data-id="${escapeHtml(list.id)}" class="drag-handle"`
+    + ` aria-label="Déplacer la liste « ${escapeHtml(list.name)} » avec les flèches du clavier" title="Déplacer la liste">`
+    + `${svgIcon(ICONS.grip, 16)}</button>`
     + '<div class="min-w-0 flex-1">'
     + `<h3 class="font-display text-[15px] font-semibold leading-snug${stats.complete ? ' text-muted' : ''}${maskClass(list.id)}">${escapeHtml(list.name)}</h3>`
     + `<p class="mt-0.5 tabular text-[12px] text-muted">${summary}</p>`

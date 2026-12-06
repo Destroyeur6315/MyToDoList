@@ -638,13 +638,16 @@ async function withFakeDrag(work) {
   const { document, Element } = dom.window;
   const original = Element.prototype.getBoundingClientRect;
   const frames = [];
-  const page = { under: null, frames };
+  const page = { under: null, frames, cardRects: null };
   Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
     const rect = (top, height) => ({ left: 0, width: 300, top, height, bottom: top + height });
     if (this.matches('[data-task-id]')) {
       return rect([...this.parentElement.children].indexOf(this) * ROW_HEIGHT, ROW_HEIGHT);
     }
     if (this.matches('[data-task-scroll]')) return rect(0, this.querySelectorAll('li').length * ROW_HEIGHT);
+    if (page.cardRects && this.matches('[data-list-card]')) {
+      return page.cardRects[[...this.parentElement.children].indexOf(this)];
+    }
     return rect(-100, 0);
   };
   document.elementFromPoint = () => page.under;
@@ -987,6 +990,100 @@ test('moves to unknown or archived lists are refused, and history tasks cannot b
   assert.equal($('#history [data-drag-handle], #history [data-task-id]'), null);
   list.archived = false;
   render.render();
+});
+
+/* ───────── Moving lists ───────── */
+
+const listCardOf = id => $(`#lists [data-list-card="${id}"]`);
+const listHandleOf = id => listCardOf(id).querySelector('[data-list-drag-handle]');
+const listOrder = () => $$('#lists [data-list-card]').map(card => card.dataset.listCard);
+const cardsIn = (lefts, tops) => lefts.map((left, index) => {
+  const top = tops[index];
+  return { left, top, width: 100, height: 100, bottom: top + 100 };
+});
+
+function dragListOver(page, id, element, x, y, options = {}) {
+  const { left, top } = listCardOf(id).getBoundingClientRect();
+  pointer(listHandleOf(id), 'pointerdown', top + 12, { clientX: left + 12, ...options });
+  page.under = element;
+  pointer(doc(), 'pointermove', y, { clientX: x, ...options });
+}
+
+test('a list can be dragged from the left to the middle and then to the right', async () => {
+  createTabFromHeader('Ordre des listes');
+  const right = createListWithTasks('Droite', []);
+  const middle = createListWithTasks('Milieu', []);
+  const left = createListWithTasks('Gauche', ['on-left']);
+  const tabId = left.tabId;
+  left.createdAt = 30;
+  middle.createdAt = 20;
+  right.createdAt = 10;
+
+  await withFakeDrag(page => {
+    page.cardRects = cardsIn([0, 120, 240], [0, 0, 0]);
+    dragListOver(page, left.id, $('#lists'), 232, 50);
+    assert.equal($('.list-ghost h3').textContent, left.name);
+    assert.equal($('.list-ghost [data-task-id]'), null);
+    assert.ok(listCardOf(left.id).classList.contains('list-dragged'));
+    assert.equal(listCardOf(right.id).dataset.drop, 'left');
+    pointer(doc(), 'pointerup', 50, { clientX: 232, buttons: 0 });
+    assert.deepEqual(listOrder(), [middle.id, left.id, right.id]);
+    assert.equal($('.list-ghost, [data-drop], .list-dragged'), null);
+  });
+
+  await withFakeDrag(page => {
+    page.cardRects = cardsIn([0, 120, 240], [0, 0, 0]);
+    dragListOver(page, left.id, listCardOf(right.id), 325, 50);
+    assert.equal(listCardOf(right.id).dataset.drop, 'right');
+    pointer(doc(), 'pointerup', 50, { clientX: 325, buttons: 0 });
+    assert.deepEqual(listOrder(), [middle.id, right.id, left.id]);
+  });
+
+  await settle();
+  const saved = await serverState();
+  assert.deepEqual(saved.lists.filter(list => list.tabId === tabId).map(list => list.id), listOrder());
+  assert.equal(saved.tasks.find(task => task.id === 'on-left').listId, left.id);
+  state.replaceBoard(saved);
+  render.render();
+  $(`#tabBar [data-id="${tabId}"]`).click();
+  assert.deepEqual(listOrder(), [middle.id, right.id, left.id]);
+});
+
+test('list handles support touch and keyboard movement and cancelled drags leave the order intact', async () => {
+  const [first, second, third] = listOrder();
+  const touch = { pointerType: 'touch' };
+  await withFakeDrag(page => {
+    page.cardRects = cardsIn([0, 0, 0], [0, 120, 240]);
+    dragListOver(page, third, listCardOf(first), 30, 25, touch);
+    assert.equal(listCardOf(first).dataset.drop, 'top');
+    pointer(doc(), 'pointercancel', 25, touch);
+    assert.deepEqual(listOrder(), [first, second, third]);
+    assert.equal($('.list-ghost, [data-drop], .list-dragged'), null);
+
+    dragListOver(page, first, listCardOf(second), 30, 200, touch);
+    assert.equal(listCardOf(second).dataset.drop, 'bottom');
+    pointer(doc(), 'pointerup', 200, { ...touch, clientX: 30, buttons: 0 });
+    assert.deepEqual(listOrder(), [second, first, third]);
+  });
+
+  function press(key, options = {}) {
+    listHandleOf(first).dispatchEvent(new dom.window.KeyboardEvent('keydown', {
+      key, bubbles: true, cancelable: true, ...options
+    }));
+  }
+  listHandleOf(first).focus();
+  press('ArrowUp');
+  press('ArrowLeft');
+  press('ArrowDown', { shiftKey: true });
+  assert.deepEqual(listOrder(), [first, second, third]);
+  assert.equal(doc().activeElement, listHandleOf(first));
+  assert.equal(toastText(), 'Position 1 sur 3');
+  press('ArrowRight');
+  assert.deepEqual(listOrder(), [second, first, third]);
+  assert.equal(doc().activeElement, listHandleOf(first));
+  await settle();
+  const tabId = state.state.activeTabId;
+  assert.deepEqual((await serverState()).lists.filter(list => list.tabId === tabId).map(list => list.id), listOrder());
 });
 
 test('"Tout effacer" keeps a single default tab', async () => {

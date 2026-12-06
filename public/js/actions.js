@@ -4,6 +4,7 @@
  */
 
 import { DEFAULT_TAB_NAME, TAB_NAME_MAX_LENGTH } from './constants.js';
+import { reorderLists } from './listOrder.js';
 import {
   activeLists, deleteList, deleteTab, deleteTask, findList, findTab, findTask, listsOfTab, listStats, moveTask,
   resetTaskOrder, setTaskList, setTaskStatus, state, tasksOf, toggleListMask, visibleTasks
@@ -12,7 +13,7 @@ import { persist } from './sync.js';
 import { cleanTabName, moveTab } from './tabs.js';
 import { stepTarget } from './taskOrder.js';
 import { byId, createId, plural } from './utils.js';
-import { initTaskDrag } from './ui/drag.js';
+import { initBoardDrag } from './ui/drag.js';
 import {
   askConfirm, closeModals, isTabsModalOpen, openListModal, openTabModal, openTabsModal, openTaskModal, renderTabManager
 } from './ui/modals.js';
@@ -85,8 +86,8 @@ function openTabDuringDrag(id) {
   render();
 }
 
-function focusDragHandle(id) {
-  const handle = document.querySelector(`#lists [data-drag-handle][data-id="${CSS.escape(id)}"]`);
+function focusDragHandle(id, selector) {
+  const handle = document.querySelector(`#lists ${selector}[data-id="${CSS.escape(id)}"]`);
   handle?.focus();
   handle?.scrollIntoView?.({ block: 'nearest' });
 }
@@ -118,15 +119,32 @@ const HANDLE_KEYS = {
   ArrowRight: task => sendTaskToList(task, 1)
 };
 
+const LIST_HANDLE_OFFSETS = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
+
 function onHandleKeyDown(event) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  const listHandle = event.target.closest?.('[data-list-drag-handle]');
+  const offset = LIST_HANDLE_OFFSETS[event.key];
+  if (listHandle && offset) {
+    event.preventDefault();
+    const id = listHandle.dataset.id;
+    const lists = activeLists();
+    const index = lists.findIndex(list => list.id === id);
+    if (index >= 0 && dropList(id, index + offset)) {
+      focusDragHandle(id, '[data-list-drag-handle]');
+      toast(`Position ${index + offset + 1} sur ${lists.length}`);
+    }
+    return;
+  }
+
   const handle = event.target.closest?.('[data-drag-handle]');
   const move = HANDLE_KEYS[event.key];
   const task = handle && move && findTask(handle.dataset.id);
-  if (!task || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  if (!task) return;
   event.preventDefault();
   move(task);
   // The card was rebuilt: keep the focus on the task that moved.
-  focusDragHandle(task.id);
+  focusDragHandle(task.id, '[data-drag-handle]');
 }
 
 function restoreAutomaticSort(id) {
@@ -137,6 +155,15 @@ function restoreAutomaticSort(id) {
 }
 
 /* ───────── List actions ───────── */
+
+function dropList(id, index) {
+  const ordered = reorderLists(state.lists, state.activeTabId, id, index);
+  if (ordered === state.lists) return false;
+  state.lists = ordered;
+  persist();
+  renderLists();
+  return true;
+}
 
 function confirmDeleteList(id) {
   const list = findList(id);
@@ -367,7 +394,7 @@ export function initActions() {
     updateAllTaskScrollFades();
   });
   document.addEventListener('keydown', onKeyDown);
-  initTaskDrag({ onDrop: dropTask, onTabHover: openTabDuringDrag });
+  initBoardDrag({ onTaskDrop: dropTask, onListDrop: dropList, onTabHover: openTabDuringDrag });
 
   const search = byId('search');
   search.addEventListener('input', () => {
