@@ -41,6 +41,7 @@ Listes, quick wins, suivi « en cours » et historique, avec une API REST et une
 - **Criticité** (basse → critique) et **durée estimée** (quelques minutes → un mois) pour chaque tâche.
 - **Onglets** : regroupez vos listes par thème (« Mes listes boulot », « Mes listes perso »…). Créez, renommez (double-clic sur l'onglet), réordonnez et supprimez vos onglets ; celui le plus à gauche s'affiche à l'ouverture.
 - **Listes multiples** : progression par liste, archivage, masquage par appareil, déplacement d'un onglet à l'autre. Les longues listes défilent dans leur carte au lieu d'allonger la page.
+- **Ordre des listes** : faites glisser la poignée d'une liste à la souris ou au doigt pour la déplacer dans son onglet. Au clavier, utilisez les flèches sur la poignée. L'ordre est sauvegardé.
 - **Déplacement des tâches** par glisser-déposer, au sein d'une liste ou vers une autre : à la souris en attrapant la tâche, au doigt par sa poignée, au clavier avec les flèches sur la poignée. Maintenir la tâche sur un onglet l'ouvre, pour la déposer dans l'une de ses listes. Une liste réordonnée à la main conserve cet ordre (tâches terminées en bas) ; un bouton de la carte rétablit le tri automatique.
 - **Recherche** et filtres par statut.
 - **Historique** des tâches terminées.
@@ -131,7 +132,7 @@ Toutes les requêtes qui modifient des données doivent envoyer l'en-tête `X-My
 | `GET` | `/api/auth/me` | Session en cours |
 | `POST` | `/api/auth/logout` | Se déconnecter |
 | `GET` | `/api/state` | État complet `{ tabs, lists, tasks, revision, updatedAt }` |
-| `PUT` | `/api/state` | Sauvegarde atomique `{ tabs, lists, tasks, revision }` (ordre de `tabs` = ordre d'affichage) |
+| `PUT` | `/api/state` | Sauvegarde atomique `{ tabs, lists, tasks, revision }` (`tabs` et `lists` suivent l'ordre d'affichage) |
 | `GET` / `POST` | `/api/tabs` | Lister / créer un onglet `{ name }` (ajouté à droite) |
 | `PATCH` / `DELETE` | `/api/tabs/:id` | Renommer / déplacer `{ name?, position? }` / supprimer un onglet avec ses listes |
 | `GET` / `POST` | `/api/lists` | Lister / créer une liste `{ name, tabId? }` (onglet le plus à gauche par défaut) |

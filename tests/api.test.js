@@ -11,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { openDatabase } = require('../src/db/database');
+const { createBoardRepository } = require('../src/db/repositories/boardRepository');
 const { createApp } = require('../src/app');
 const defaultConfig = require('../src/config');
 
@@ -227,7 +228,7 @@ test('databases from older versions are migrated (lists without tabs get a defau
       name TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0, archived_at INTEGER, created_at INTEGER NOT NULL,
       PRIMARY KEY(user_id, id));
     INSERT INTO users VALUES ('u1', 'ancienne', 'x', 1), ('u2', 'sans-liste', 'x', 1);
-    INSERT INTO lists (id, user_id, name, created_at) VALUES ('a', 'u1', 'A', 1), ('b', 'u1', 'B', 2);
+    INSERT INTO lists (id, user_id, name, created_at) VALUES ('a', 'u1', 'A', 2), ('b', 'u1', 'B', 1);
   `);
   legacy.close();
 
@@ -240,6 +241,7 @@ test('databases from older versions are migrated (lists without tabs get a defau
   assert.equal(tabsOf('u2').length, 1, 'users without lists get a tab too');
   const listTabs = migrated.prepare("SELECT DISTINCT tab_id AS tabId FROM lists WHERE user_id = 'u1'").all();
   assert.deepEqual(listTabs.map(l => l.tabId), [tab.id]);
+  assert.deepEqual(createBoardRepository(migrated).readState('u1').lists.map(l => l.id), ['b', 'a']);
   migrated.close();
 
   // Opening the database again changes nothing (idempotent migration).
@@ -432,6 +434,21 @@ test('snapshots save the tab order and reject lists of unknown tabs', async () =
   assert.equal(r.status, 400);
   r = await call('/api/state', { method: 'PUT', cookie, body: { revision: 1, tabs: [], lists: [], tasks: [] } });
   assert.equal(r.status, 400, 'an account keeps at least one tab');
+});
+
+test('snapshots save the list order and creating a list through the API appends it', async () => {
+  const cookie = await register('list-order');
+  const first = { ...sampleList, id: 'first', createdAt: 50 };
+  const second = { ...sampleList, id: 'second', createdAt: 10 };
+  const r = await call('/api/state', {
+    method: 'PUT', cookie, body: { revision: 0, tabs: [sampleTab], lists: [first, second], tasks: [] }
+  });
+  assert.equal(r.status, 200);
+  assert.deepEqual((await call('/api/state', { cookie })).data.lists, [first, second]);
+
+  const added = await call('/api/lists', { method: 'POST', cookie, body: { name: 'Ajoutée', createdAt: 0 } });
+  assert.equal(added.status, 201);
+  assert.deepEqual((await call('/api/lists', { cookie })).data, [first, second, added.data]);
 });
 
 test('unknown API routes and malformed JSON', async () => {

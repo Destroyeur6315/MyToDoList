@@ -105,11 +105,17 @@ function migrate(db) {
   // upgraded databases share one definition. SQLite cannot add a composite
   // foreign key to an existing table: the repository deletes a tab's lists
   // itself, and snapshot validation checks every list's tab.
-  if (!columnsOf(db, 'lists').includes('tab_id')) {
+  const listColumns = columnsOf(db, 'lists');
+  if (!listColumns.includes('tab_id')) {
     db.exec("ALTER TABLE lists ADD COLUMN tab_id TEXT NOT NULL DEFAULT ''");
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_lists_tab ON lists(user_id, tab_id)');
   inTransaction(db, () => ensureDefaultTabs(db));
+
+  // Existing lists share rank 0 and keep their creation order.
+  if (!listColumns.includes('position')) {
+    db.exec('ALTER TABLE lists ADD COLUMN position INTEGER NOT NULL DEFAULT 0');
+  }
 
   // Rank of a task moved by hand; NULL: the list is sorted automatically.
   if (!columnsOf(db, 'tasks').includes('position')) {

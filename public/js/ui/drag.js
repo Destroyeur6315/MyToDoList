@@ -1,12 +1,13 @@
 /**
- * Drag and drop of tasks, built on pointer events (mouse, pen and touch).
+ * Drag and drop of tasks and lists using pointer events (mouse, pen and touch).
  *
  * With a mouse, a task is grabbed anywhere outside its buttons; on touch
  * screens only by its handle, so that the page can still be scrolled.
- * Holding a task over a header tab opens that tab. This module only deals
- * with the gesture: the board is changed by the callbacks of `initTaskDrag`.
+ * Holding a task over a header tab opens that tab. Lists are dragged by
+ * their own handle. The callbacks of `initBoardDrag` apply the moves.
  */
 
+import { listDropTarget } from '../listOrder.js';
 import { dropIndex } from '../taskOrder.js';
 import { byId } from '../utils.js';
 
@@ -19,22 +20,27 @@ const SCROLL_EDGE_PX = 48;
 const SCROLL_STEP_PX = 10;
 
 const HANDLE = '[data-drag-handle]';
+const LIST_HANDLE = '[data-list-drag-handle]';
 const ROW = '[data-task-id]';
 const CARD = '[data-list-card]';
 const CONTROLS = 'button, a, input, label, select, textarea';
 
 /**
- * @typedef {{ listId: string, beforeId: string | null }} DropTarget
- * @type {{ onDrop: (taskId: string, target: DropTarget) => void, onTabHover: (tabId: string) => void }}
+ * @typedef {{ listId: string, beforeId: string | null }} TaskDropTarget
+ * @type {{
+ *   onTaskDrop: (id: string, target: TaskDropTarget) => void,
+ *   onListDrop: (id: string, index: number) => void,
+ *   onTabHover: (id: string) => void
+ * }}
  */
-let callbacks = { onDrop: () => {}, onTabHover: () => {} };
+let callbacks;
 
 /**
  * Press in progress (`ghost` is set once it has become a drag).
  * @type {null | {
- *   taskId: string, done: boolean, pointerId: number, row: HTMLElement,
+ *   kind: 'task'|'list', id: string, done: boolean, pointerId: number, source: HTMLElement,
  *   startX: number, startY: number, x: number, y: number, offsetX: number, offsetY: number,
- *   ghost: HTMLElement | null, target: DropTarget | null,
+ *   ghost: HTMLElement | null, taskTarget: TaskDropTarget | null, listIndex: number | null,
  *   hoveredTab: string | null, tabTimer: number | null, frame: number | null
  * }}
  */
@@ -62,12 +68,12 @@ function indexInCard(card, rows) {
 /** Finds where the task would land in `card` and shows it. */
 function targetCard(card) {
   const sameGroup = rowsOf(card);
-  const rows = sameGroup.filter(row => row.dataset.taskId !== drag.taskId);
+  const rows = sameGroup.filter(row => row.dataset.taskId !== drag.id);
   const index = indexInCard(card, rows);
   // Dropping a task back to its place must not change anything.
-  if (index === sameGroup.findIndex(row => row.dataset.taskId === drag.taskId)) return;
+  if (index === sameGroup.findIndex(row => row.dataset.taskId === drag.id)) return;
 
-  drag.target = { listId: card.dataset.listCard, beforeId: rows[index]?.dataset.taskId ?? null };
+  drag.taskTarget = { listId: card.dataset.listCard, beforeId: rows[index]?.dataset.taskId ?? null };
   card.dataset.drop = 'into';
   if (rows[index]) rows[index].dataset.drop = 'before';
   else if (rows.length) rows[rows.length - 1].dataset.drop = 'after';
@@ -85,16 +91,33 @@ function hoverTab(tabId) {
   }, TAB_HOVER_MS);
 }
 
+function updateListTarget(board) {
+  const cards = [...board.querySelectorAll(CARD)];
+  const from = cards.findIndex(card => card.dataset.listCard === drag.id);
+  const target = listDropTarget(cards.map(card => card.getBoundingClientRect()), from, drag.x, drag.y);
+  if (!target) return;
+
+  drag.listIndex = target.index;
+  cards[target.anchor].dataset.drop = target.side;
+}
+
 function updateTarget() {
   clearMarks();
-  drag.target = null;
+  drag.taskTarget = null;
+  drag.listIndex = null;
   const element = document.elementFromPoint(drag.x, drag.y);
+  if (drag.kind === 'list') {
+    const board = element?.closest('#lists');
+    if (board) updateListTarget(board);
+    return;
+  }
+
   hoverTab(element?.closest('#tabBar [data-action="tab"]')?.dataset.id ?? null);
   const card = element?.closest(CARD);
   if (card) targetCard(card);
   // Re-rendered rows lose their style: find the dragged one again.
   document.querySelectorAll(ROW).forEach(row => {
-    row.classList.toggle('task-dragged', row.dataset.taskId === drag.taskId);
+    row.classList.toggle('task-dragged', row.dataset.taskId === drag.id);
   });
 }
 
@@ -107,7 +130,7 @@ function edgeDirection(y, top, bottom) {
 }
 
 function autoScroll() {
-  const scroller = document.elementFromPoint(drag.x, drag.y)?.closest('[data-task-scroll]');
+  const scroller = drag.kind === 'task' && document.elementFromPoint(drag.x, drag.y)?.closest('[data-task-scroll]');
   let moved = false;
   if (scroller) {
     const { top, bottom } = scroller.getBoundingClientRect();
@@ -131,14 +154,22 @@ function autoScroll() {
 /* ───────── Gesture ───────── */
 
 function createGhost() {
-  const { left, top, width } = drag.row.getBoundingClientRect();
+  const { source, kind } = drag;
+  const { left, top, width } = source.getBoundingClientRect();
   drag.offsetX = drag.startX - left;
   drag.offsetY = drag.startY - top;
-  const ghost = drag.row.cloneNode(true);
-  // The copy must not be mistaken for a real task row.
-  for (const name of ['data-task-id', 'data-done']) ghost.removeAttribute(name);
+  const ghost = source.cloneNode(kind === 'task');
+  if (kind === 'list') {
+    // The card header identifies the list even when the card is very tall.
+    ghost.append(source.firstElementChild.cloneNode(true));
+    for (const name of ['id', 'data-list-card']) ghost.removeAttribute(name);
+    ghost.classList.remove('fade-in');
+  } else {
+    for (const name of ['data-task-id', 'data-done']) ghost.removeAttribute(name);
+  }
+  ghost.setAttribute('inert', '');
   ghost.setAttribute('aria-hidden', 'true');
-  ghost.classList.add('task-ghost');
+  ghost.classList.add(`${kind}-ghost`);
   ghost.style.width = `${width}px`;
   document.body.append(ghost);
   return ghost;
@@ -146,7 +177,8 @@ function createGhost() {
 
 function startDrag() {
   drag.ghost = createGhost();
-  document.documentElement.classList.add('task-drag-active');
+  document.documentElement.classList.add(`${drag.kind}-drag-active`);
+  drag.source.classList.add(`${drag.kind}-dragged`);
   document.getSelection()?.removeAllRanges();
   // Keeps receiving the events when the row is re-rendered (tab change).
   document.documentElement.setPointerCapture?.(drag.pointerId);
@@ -159,8 +191,9 @@ function stopDrag() {
     window.cancelAnimationFrame(drag.frame);
     drag.ghost.remove();
     clearMarks();
-    document.documentElement.classList.remove('task-drag-active');
-    document.querySelectorAll('.task-dragged').forEach(row => row.classList.remove('task-dragged'));
+    document.documentElement.classList.remove(`${drag.kind}-drag-active`);
+    const draggedClass = `${drag.kind}-dragged`;
+    document.querySelectorAll(`.${draggedClass}`).forEach(element => element.classList.remove(draggedClass));
     ignoreNextClick();
   }
   drag = null;
@@ -178,14 +211,17 @@ function ignoreNextClick() {
 
 function onPointerDown(event) {
   if (drag || event.button !== 0 || event.isPrimary === false) return;
+  const listHandle = event.target.closest(LIST_HANDLE);
   const row = event.target.closest(ROW);
-  if (!row) return;
-  const onHandle = event.target.closest(HANDLE);
-  if (!onHandle && (event.pointerType === 'touch' || event.target.closest(CONTROLS))) return;
+  const source = listHandle ? listHandle.closest(CARD) : row;
+  if (!source) return;
+  if (!listHandle && !event.target.closest(HANDLE)
+      && (event.pointerType === 'touch' || event.target.closest(CONTROLS))) return;
   drag = {
-    taskId: row.dataset.taskId, done: row.dataset.done === 'true', pointerId: event.pointerId, row,
+    kind: listHandle ? 'list' : 'task', id: source.dataset.listCard ?? source.dataset.taskId,
+    done: source.dataset.done === 'true', pointerId: event.pointerId, source,
     startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, offsetX: 0, offsetY: 0,
-    ghost: null, target: null, hoveredTab: null, tabTimer: null, frame: null
+    ghost: null, taskTarget: null, listIndex: null, hoveredTab: null, tabTimer: null, frame: null
   };
 }
 
@@ -208,9 +244,10 @@ function onPointerMove(event) {
 
 function onPointerUp(event) {
   if (!drag || event.pointerId !== drag.pointerId) return;
-  const { taskId, target } = drag;
+  const { id, taskTarget, listIndex } = drag;
   stopDrag();
-  if (target) callbacks.onDrop(taskId, target);
+  if (taskTarget) callbacks.onTaskDrop(id, taskTarget);
+  if (listIndex !== null) callbacks.onListDrop(id, listIndex);
 }
 
 function onPointerCancel(event) {
@@ -223,17 +260,16 @@ function onKeyDown(event) {
   stopDrag();
 }
 
-/** While a task is held, the browser must neither select text nor start its own drag. */
+/** While dragging, prevent the browser from selecting or starting its own drag. */
 function preventDuringDrag(event) {
   if (drag) event.preventDefault();
 }
 
 /**
  * Attaches the drag listeners (call once at startup).
- * @param {typeof callbacks} handlers `onDrop` receives the task and where it
- *   was dropped; `onTabHover` the tab to open.
+ * @param {typeof callbacks} handlers
  */
-export function initTaskDrag(handlers) {
+export function initBoardDrag(handlers) {
   callbacks = handlers;
   byId('lists').addEventListener('pointerdown', onPointerDown);
   document.addEventListener('pointermove', onPointerMove);
