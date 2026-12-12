@@ -268,6 +268,56 @@ test('databases from older versions are migrated (tasks.position)', () => {
   migrated.close();
 });
 
+test('databases from older versions are migrated (tasks.subtasks)', () => {
+  const file = path.join(tmpDir, 'legacy-subtasks.sqlite');
+  const legacy = openDatabase(file);
+  legacy.exec(`
+    ALTER TABLE tasks DROP COLUMN subtasks;
+    INSERT INTO users VALUES ('u1', 'ancienne', 'x', 1);
+    INSERT INTO lists (id, user_id, name, created_at) VALUES ('a', 'u1', 'A', 1);
+    INSERT INTO tasks (id, user_id, list_id, name, created_at) VALUES ('t', 'u1', 'a', 'T', 1);
+  `);
+  legacy.close();
+
+  openDatabase(file).close();
+  const migrated = openDatabase(file);
+  assert.deepEqual(createBoardRepository(migrated).allTasks('u1')[0].subtasks, [], 'existing tasks have no sub-task');
+  migrated.close();
+});
+
+test('tasks carry their sub-tasks through the REST routes and snapshots', async () => {
+  const cookie = await register('sacha');
+  const listId = (await call('/api/lists', { method: 'POST', cookie, body: { name: 'Travaux' } })).data.id;
+  const items = [{ id: 's1', name: ' Acheter la peinture ' }, { id: 's2', name: 'Poncer', done: true }];
+  const created = await call('/api/tasks', { method: 'POST', cookie, body: { ...sampleTask, listId, subtasks: items } });
+  assert.equal(created.status, 201);
+  const expected = [{ id: 's1', name: 'Acheter la peinture', done: false }, { id: 's2', name: 'Poncer', done: true }];
+  assert.deepEqual(created.data.subtasks, expected);
+  assert.deepEqual((await call('/api/tasks', { cookie })).data[0].subtasks, expected);
+
+  const patch = (body, as = cookie) => call(`/api/tasks/${created.data.id}`, { method: 'PATCH', cookie: as, body });
+  // Other changes keep the sub-tasks; sending them replaces the whole checklist.
+  assert.deepEqual((await patch({ name: 'Repeindre' })).data.subtasks, expected);
+  const checked = [{ id: 's1', name: 'Acheter la peinture', done: true }];
+  assert.equal((await patch({ subtasks: checked })).status, 200);
+  assert.deepEqual((await call('/api/state', { cookie })).data.tasks[0].subtasks, checked);
+
+  assert.equal((await patch({ subtasks: [{ id: 's1', name: '' }] })).status, 400);
+  assert.equal((await patch({ subtasks: 'texte' })).status, 400);
+  assert.equal((await patch({ subtasks: [] }, null)).status, 401);
+  assert.equal((await patch({ subtasks: [] }, await register('tess'))).status, 404, 'another user cannot change them');
+  assert.deepEqual((await call('/api/state', { cookie })).data.tasks[0].subtasks, checked);
+
+  // Snapshots save them too, and reject invalid ones.
+  const { revision } = (await call('/api/state', { cookie })).data;
+  const save = (rev, subtasks) => call('/api/state', {
+    method: 'PUT', cookie, body: { revision: rev, tabs: [sampleTab], lists: [sampleList], tasks: [{ ...sampleTask, subtasks }] }
+  });
+  assert.equal((await save(revision, [{ id: 'z', name: 'Fini', done: true }])).status, 200);
+  assert.deepEqual((await call('/api/state', { cookie })).data.tasks[0].subtasks, [{ id: 'z', name: 'Fini', done: true }]);
+  assert.equal((await save(revision + 1, [{ id: 'z', name: 'A' }, { id: 'z', name: 'B' }])).status, 400);
+});
+
 test('tasks move within a list and between lists', async () => {
   const cookie = await register('nina');
   const list = async name => (await call('/api/lists', { method: 'POST', cookie, body: { name } })).data.id;

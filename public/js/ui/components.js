@@ -11,6 +11,7 @@ import { criticalityOf, durationOf, TAB_NAME_MAX_LENGTH } from '../constants.js'
 import {
   findList, findTab, isListMasked, isManuallyOrdered, isQuickWin, listsOfTab, listStats, state, tasksOf, visibleTasks
 } from '../state.js';
+import { subtaskProgress, subtasksOf } from '../subtasks.js';
 import { escapeHtml, formatDate, plural } from '../utils.js';
 import { ICONS, svgIcon } from './icons.js';
 
@@ -107,6 +108,42 @@ function taskChips(task) {
     + `${durationOf(task.duration).short}</span>`;
 }
 
+/** "2/5" badge: checked sub-tasks out of all of them. */
+function subtaskChip(task) {
+  const { done, total } = subtaskProgress(subtasksOf(task));
+  if (!total) return '';
+  const tone = done === total ? 'bg-ok/15 text-ink' : 'bg-surface2 text-muted';
+  return `<span class="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular ${tone}"`
+    + ` title="Sous-tâches terminées">${svgIcon(ICONS.check, 10)}${done}/${total}</span>`;
+}
+
+/**
+ * Bullet list of the sub-tasks under a task. Each bullet is a small checkbox,
+ * except on finished or archived tasks, which only show the items.
+ * @param {import('../state.js').Task} task
+ * @param {boolean} interactive
+ */
+function subtaskList(task, interactive) {
+  const items = subtasksOf(task);
+  if (!items.length) return '';
+  const taskId = escapeHtml(task.id);
+  const rows = items.map(item => {
+    const name = escapeHtml(item.name);
+    const text = `<span class="min-w-0 break-words${item.done ? ' text-muted line-through' : ''}">${name}</span>`;
+    const box = `subtask-box${item.done ? ' subtask-box-done' : ''}`;
+    if (!interactive) {
+      return `<li class="flex items-start gap-1.5"><span class="${box}" aria-hidden="true">`
+        + `${item.done ? svgIcon(ICONS.check, 9) : ''}</span>${text}</li>`;
+    }
+    const label = item.done ? `Décocher « ${name} »` : `Cocher « ${name} »`;
+    return '<li class="flex items-start gap-1.5">'
+      + `<button type="button" data-action="toggle-subtask" data-id="${taskId}" data-subtask-id="${escapeHtml(item.id)}"`
+      + ` role="checkbox" aria-checked="${item.done}" aria-label="${label}" class="${box}">`
+      + `${item.done ? svgIcon(ICONS.check, 9) : ''}</button>${text}</li>`;
+  }).join('');
+  return `<ul class="mt-1 space-y-0.5 text-[12.5px] leading-snug${maskClass(task.listId)}" data-subtasks="${taskId}">${rows}</ul>`;
+}
+
 /** Round checkbox that toggles a task between done and not done. */
 function doneToggle(task) {
   const id = escapeHtml(task.id);
@@ -176,8 +213,10 @@ export function taskRow(task, readOnly = false) {
     + '<div class="min-w-0 flex-1">'
     + `<p class="text-[14px] font-medium leading-snug${done ? ' line-through' : ''}${maskClass(task.listId)}">${escapeHtml(task.name)}</p>`
     + description
+    + subtaskList(task, open)
     + '<div class="mt-1.5 flex flex-wrap items-center gap-1">'
     + taskChips(task)
+    + subtaskChip(task)
     + (open ? progressToggle(task) : '')
     + (open && isQuickWin(task) ? quickWinBadge() : '')
     + '</div>'

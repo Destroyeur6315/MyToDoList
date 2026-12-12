@@ -10,11 +10,25 @@ const { inTransaction } = require('../database');
 
 const TAB_COLUMNS = 'id, name, position, created_at AS createdAt';
 const LIST_COLUMNS = 'id, tab_id AS tabId, name, archived, archived_at AS archivedAt, created_at AS createdAt';
-const TASK_COLUMNS = `id, list_id AS listId, name, description, duration, criticality, status, position,
+const TASK_COLUMNS = `id, list_id AS listId, name, description, subtasks, duration, criticality, status, position,
   created_at AS createdAt, completed_at AS completedAt`;
 
 /** SQLite stores booleans as 0/1: convert back for the API. */
 const toList = row => row && { ...row, archived: Boolean(row.archived) };
+
+/** Sub-tasks are stored as JSON text: parse them back for the API. */
+function toTask(row) {
+  if (!row) return row;
+  let subtasks;
+  try {
+    subtasks = JSON.parse(row.subtasks);
+  } catch {
+    subtasks = [];
+  }
+  return { ...row, subtasks: Array.isArray(subtasks) ? subtasks : [] };
+}
+
+const subtasksJson = task => JSON.stringify(task.subtasks ?? []);
 
 /** @param {import('node:sqlite').DatabaseSync} db */
 function createBoardRepository(db) {
@@ -47,10 +61,10 @@ function createBoardRepository(db) {
     allTasks: db.prepare(`SELECT ${TASK_COLUMNS} FROM tasks WHERE user_id = ? ORDER BY created_at ASC`),
     countTasks: db.prepare('SELECT COUNT(*) AS count FROM tasks WHERE user_id = ?'),
     findTask: db.prepare(`SELECT ${TASK_COLUMNS} FROM tasks WHERE user_id = ? AND id = ?`),
-    insertTask: db.prepare(`INSERT INTO tasks (user_id, id, list_id, name, description, duration, criticality,
-      status, position, created_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-    updateTask: db.prepare(`UPDATE tasks SET list_id = ?, name = ?, description = ?, duration = ?, criticality = ?,
-      status = ?, position = ?, completed_at = ? WHERE user_id = ? AND id = ?`),
+    insertTask: db.prepare(`INSERT INTO tasks (user_id, id, list_id, name, description, subtasks, duration, criticality,
+      status, position, created_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    updateTask: db.prepare(`UPDATE tasks SET list_id = ?, name = ?, description = ?, subtasks = ?, duration = ?,
+      criticality = ?, status = ?, position = ?, completed_at = ? WHERE user_id = ? AND id = ?`),
     deleteTask: db.prepare('DELETE FROM tasks WHERE user_id = ? AND id = ?'),
     deleteAllTasks: db.prepare('DELETE FROM tasks WHERE user_id = ?')
   };
@@ -92,7 +106,7 @@ function createBoardRepository(db) {
   const writeTabOrder = (userId, tabIds) =>
     tabIds.forEach((id, position) => statements.setTabPosition.run(position, userId, id));
   const insertTask = (userId, t) =>
-    statements.insertTask.run(userId, t.id, t.listId, t.name, t.description, t.duration,
+    statements.insertTask.run(userId, t.id, t.listId, t.name, t.description, subtasksJson(t), t.duration,
       t.criticality, t.status, t.position, t.createdAt, t.completedAt);
 
   return {
@@ -102,7 +116,7 @@ function createBoardRepository(db) {
       return {
         tabs: statements.allTabs.all(userId),
         lists: statements.allLists.all(userId).map(toList),
-        tasks: statements.allTasks.all(userId),
+        tasks: statements.allTasks.all(userId).map(toTask),
         revision: meta?.revision || 0,
         updatedAt: meta?.updatedAt || 0
       };
@@ -195,13 +209,13 @@ function createBoardRepository(db) {
     /** Tasks of the list are removed by `ON DELETE CASCADE`. */
     deleteList: (userId, id) => remove(statements.deleteList, userId, id),
 
-    allTasks: userId => statements.allTasks.all(userId),
-    findTask: (userId, id) => statements.findTask.get(userId, id),
+    allTasks: userId => statements.allTasks.all(userId).map(toTask),
+    findTask: (userId, id) => toTask(statements.findTask.get(userId, id)),
     /** @returns {boolean} `false` when the user already has `maxTasks` tasks. */
     createTask: (userId, task, maxTasks) =>
       insertWithinQuota(statements.countTasks, maxTasks, userId, () => insertTask(userId, task)),
     updateTask: (userId, t) => write(userId, () =>
-      statements.updateTask.run(t.listId, t.name, t.description, t.duration, t.criticality,
+      statements.updateTask.run(t.listId, t.name, t.description, subtasksJson(t), t.duration, t.criticality,
         t.status, t.position, t.completedAt, userId, t.id)),
     deleteTask: (userId, id) => remove(statements.deleteTask, userId, id)
   };
