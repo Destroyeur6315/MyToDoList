@@ -11,6 +11,7 @@ import {
 } from './state.js';
 import { persist } from './sync.js';
 import { cleanTabName, moveTab } from './tabs.js';
+import { toggleSubtask } from './subtasks.js';
 import { stepTarget } from './taskOrder.js';
 import { byId, createId, plural } from './utils.js';
 import { initBoardDrag } from './ui/drag.js';
@@ -39,6 +40,17 @@ function toggleTaskProgress(id) {
   setTaskStatus(task, task.status === 'doing' ? 'todo' : 'doing');
   persist();
   refreshTask(id);
+}
+
+/** Checks or unchecks a sub-task from the board, keeping the focus on its checkbox. */
+function toggleTaskSubtask(taskId, subtaskId) {
+  const task = findTask(taskId);
+  if (!task || task.status === 'done' || !toggleSubtask(task, subtaskId)) return;
+  persist();
+  refreshTask(taskId);
+  const selector = `[data-action="toggle-subtask"][data-id="${CSS.escape(taskId)}"]`
+    + `[data-subtask-id="${CSS.escape(subtaskId)}"]`;
+  document.querySelector(selector)?.focus();
 }
 
 function toggleTaskDone(id) {
@@ -342,6 +354,7 @@ const CLICK_ACTIONS = {
   'del-task': id => confirmDeleteTask(id),
   'toggle-progress': id => toggleTaskProgress(id),
   'toggle-done': id => toggleTaskDone(id),
+  'toggle-subtask': (id, el) => toggleTaskSubtask(id, el.dataset.subtaskId),
   'toggle-desc': (id, el) => {
     el.classList.toggle('line-clamp-2');
     // The task got taller or shorter: the list may now (no longer) overflow.

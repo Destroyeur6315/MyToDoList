@@ -39,6 +39,7 @@ Listes, quick wins, suivi « en cours » et historique, avec une API REST et une
 - **Quick wins** : repérage des tâches rapides et importantes.
 - **Statuts** *À faire*, *En cours* et *Terminée*, avec un bouton « Démarrer » sur chaque tâche.
 - **Criticité** (basse → critique) et **durée estimée** (quelques minutes → un mois) pour chaque tâche.
+- **Sous-tâches** : une liste à puces dans chaque tâche (30 au plus), à cocher directement depuis la liste. Le badge « 2/5 » indique l'avancement, et la recherche porte aussi sur les sous-tâches.
 - **Onglets** : regroupez vos listes par thème (« Mes listes boulot », « Mes listes perso »…). Créez, renommez (double-clic sur l'onglet), réordonnez et supprimez vos onglets ; celui le plus à gauche s'affiche à l'ouverture.
 - **Listes multiples** : progression par liste, archivage, masquage par appareil, déplacement d'un onglet à l'autre. Les longues listes défilent dans leur carte au lieu d'allonger la page.
 - **Ordre des listes** : faites glisser la poignée d'une liste à la souris ou au doigt pour la déplacer dans son onglet. Au clavier, utilisez les flèches sur la poignée. L'ordre est sauvegardé.
@@ -143,6 +144,8 @@ Toutes les requêtes qui modifient des données doivent envoyer l'en-tête `X-My
 Chaque compte a au moins un onglet : le dernier ne peut pas être supprimé (**400**). Supprimer un onglet supprime aussi ses listes, archivées comprises, et leurs tâches.
 
 La `position` d'une tâche est son rang dans la liste (entier positif ou nul), ou `null` pour le tri automatique. Les tâches sans position suivent celles qui en ont une, et les tâches terminées restent en bas. Changer de liste sans donner de `position` la remet à `null`.
+
+Une tâche porte ses sous-tâches dans `subtasks` : un tableau d'au plus 30 éléments `{ id, name, done }` (nom de 120 caractères au plus, identifiants uniques). Absent à la création, il vaut `[]` ; envoyé dans un `PATCH`, il remplace toute la liste.
 
 L'interface se synchronise avec `GET` / `PUT /api/state`. Les routes par ressource servent à une application mobile ou à une intégration tierce. Le champ `revision` empêche d'écraser sans le savoir une modification faite ailleurs : une requête obsolète reçoit **409 Conflict**.
 

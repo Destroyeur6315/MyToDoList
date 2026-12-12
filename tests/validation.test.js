@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 
 const { ValidationError } = require('../src/http/errors');
 const {
-  normalizeList, normalizeTab, normalizeTabUpdate, normalizeTask, normalizeTaskUpdate,
+  LIMITS, normalizeList, normalizeSubtasks, normalizeTab, normalizeTabUpdate, normalizeTask, normalizeTaskUpdate,
   validateBoardSnapshot
 } = require('../src/domain/validation');
 
@@ -89,6 +89,39 @@ test('normalizeTask rejects out-of-range values', () => {
   ]) {
     assert.throws(() => normalizeTask(task(bad)), ValidationError, JSON.stringify(bad));
   }
+});
+
+test('normalizeSubtasks trims names, defaults done to false and drops unknown fields', () => {
+  assert.deepEqual(normalizeSubtasks(undefined), []);
+  assert.deepEqual(normalizeSubtasks(null), []);
+  assert.deepEqual(
+    normalizeSubtasks([{ id: 's1', name: '  Acheter ', extra: 1 }, { id: 's2', name: 'Poser', done: true }]),
+    [{ id: 's1', name: 'Acheter', done: false }, { id: 's2', name: 'Poser', done: true }]
+  );
+  const full = Array.from({ length: LIMITS.maxSubtasks }, (_, i) => ({ id: `s${i}`, name: 'x'.repeat(LIMITS.subtaskName) }));
+  assert.equal(normalizeSubtasks(full).length, LIMITS.maxSubtasks);
+});
+
+test('normalizeSubtasks rejects non-arrays, too many items, bad items and duplicate ids', () => {
+  const tooMany = Array.from({ length: LIMITS.maxSubtasks + 1 }, (_, i) => ({ id: `s${i}`, name: 'x' }));
+  for (const bad of [
+    'texte', { id: 's1', name: 'x' }, tooMany, [null], [{ id: '../x', name: 'x' }], [{ id: 's1', name: '   ' }],
+    [{ id: 's1', name: 'x'.repeat(LIMITS.subtaskName + 1) }], [{ id: 's1', name: 'x', done: 'oui' }],
+    [{ id: 's1', name: 'a' }, { id: 's1', name: 'b' }]
+  ]) {
+    assert.throws(() => normalizeSubtasks(bad), ValidationError, JSON.stringify(bad).slice(0, 80));
+  }
+});
+
+test('normalizeTask carries its sub-tasks, an empty list by default', () => {
+  assert.deepEqual(normalizeTask(task(), NOW).subtasks, []);
+  assert.deepEqual(normalizeTask(task({ subtasks: [{ id: 's1', name: 'Un' }] }), NOW).subtasks,
+    [{ id: 's1', name: 'Un', done: false }]);
+  assert.throws(() => normalizeTask(task({ subtasks: [{ id: 's1' }] })), ValidationError);
+  // A partial update keeps the stored sub-tasks unless it sends new ones.
+  const existing = normalizeTask(task({ subtasks: [{ id: 's1', name: 'Un', done: true }] }), NOW);
+  assert.deepEqual(normalizeTaskUpdate({ name: 'Autre' }, existing).subtasks, existing.subtasks);
+  assert.deepEqual(normalizeTaskUpdate({ subtasks: [] }, existing).subtasks, []);
 });
 
 test('validateBoardSnapshot rejects duplicates, orphan lists and orphan tasks', () => {

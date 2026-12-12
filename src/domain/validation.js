@@ -13,6 +13,9 @@ const LIMITS = Object.freeze({
   listName: 60,
   taskName: 120,
   taskDescription: 600,
+  subtaskName: 120,
+  /** Checklist items (sub-tasks) of a single task. */
+  maxSubtasks: 30,
   passwordMinLength: 12,
   passwordMaxBytes: 256,
   /** Per-account quotas, enforced on snapshots and on single creations. */
@@ -100,12 +103,37 @@ function normalizeList(input, now = Date.now()) {
 }
 
 /**
+ * Validates the checklist of a task: at most `maxSubtasks` items with unique
+ * ids, a non-blank name and a `done` flag. A missing list means no item.
+ * @param {unknown} input Raw `subtasks` value of a task.
+ * @returns {{ id: string, name: string, done: boolean }[]}
+ */
+function normalizeSubtasks(input) {
+  if (input === undefined || input === null) return [];
+  if (!Array.isArray(input) || input.length > LIMITS.maxSubtasks) {
+    throw new ValidationError(`Une tâche compte au plus ${LIMITS.maxSubtasks} sous-tâches.`);
+  }
+  const subtasks = input.map(item => {
+    if (!item || !isSafeId(item.id) || !isValidName(item.name, LIMITS.subtaskName)
+        || (item.done !== undefined && typeof item.done !== 'boolean')) {
+      throw new ValidationError('Sous-tâche invalide');
+    }
+    return { id: item.id, name: item.name.trim(), done: item.done === true };
+  });
+  if (new Set(subtasks.map(item => item.id)).size !== subtasks.length) {
+    throw new ValidationError('Sous-tâche invalide');
+  }
+  return subtasks;
+}
+
+/**
  * @param {object} input Raw task from the client.
  * @param {number} [now] Timestamp used for missing dates.
  */
 function normalizeTask(input, now = Date.now()) {
   const description = input?.description ?? '';
   const position = input?.position ?? null;
+  const subtasks = normalizeSubtasks(input?.subtasks);
   const valid = input
     && isSafeId(input.id)
     && isSafeId(input.listId)
@@ -129,6 +157,7 @@ function normalizeTask(input, now = Date.now()) {
     listId: input.listId,
     name: input.name.trim(),
     description,
+    subtasks,
     duration: input.duration,
     criticality: input.criticality,
     status: input.status,
@@ -219,6 +248,7 @@ module.exports = {
   normalizeTab,
   normalizeTabUpdate,
   normalizeList,
+  normalizeSubtasks,
   normalizeTask,
   normalizeTaskUpdate,
   validateRegistration,

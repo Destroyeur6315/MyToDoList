@@ -121,6 +121,12 @@ function migrate(db) {
   if (!columnsOf(db, 'tasks').includes('position')) {
     db.exec('ALTER TABLE tasks ADD COLUMN position INTEGER');
   }
+
+  // Checklist of a task, as a JSON array of `{ id, name, done }`: it is only
+  // ever read and written together with its task.
+  if (!columnsOf(db, 'tasks').includes('subtasks')) {
+    db.exec("ALTER TABLE tasks ADD COLUMN subtasks TEXT NOT NULL DEFAULT '[]'");
+  }
 }
 
 /**

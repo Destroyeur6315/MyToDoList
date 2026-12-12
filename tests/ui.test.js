@@ -1086,6 +1086,121 @@ test('list handles support touch and keyboard movement and cancelled drags leave
   assert.deepEqual((await serverState()).lists.filter(list => list.tabId === tabId).map(list => list.id), listOrder());
 });
 
+/* ───────── Sub-tasks ───────── */
+
+/** Presses a key on an element, like a user typing. */
+function pressKey(element, key) {
+  element.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+}
+
+/** Types in a sub-task row of the task form. */
+function typeInRow(input, value) {
+  input.value = value;
+  input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+}
+
+test('sub-tasks are added in the task form, checked from the board and saved', async () => {
+  createListFromHeader('Chantier');
+  const list = listNamed('Chantier');
+  $(`[data-action="new-task"][data-id="${list.id}"]`).click();
+  $('#tName').value = 'Repeindre la chambre';
+
+  // Enter adds the sub-task instead of submitting the form.
+  const field = $('#tSubtaskNew');
+  field.value = '  Acheter la peinture ';
+  pressKey(field, 'Enter');
+  assert.ok(isOpen('taskModal'));
+  assert.equal(field.value, '');
+  // Blank names are ignored, the "+" button adds too.
+  field.value = '   ';
+  pressKey(field, 'Enter');
+  field.value = 'Poncer';
+  $('#tSubtaskAdd').click();
+  // Text left in the field without Enter is kept when saving.
+  field.value = 'Ranger';
+  assert.deepEqual($$('#tSubtasks input').map(input => input.value), ['Acheter la peinture', 'Poncer']);
+  $('#tSubmit').click();
+
+  const task = state.state.tasks.find(t => t.name === 'Repeindre la chambre');
+  assert.deepEqual(task.subtasks.map(s => [s.name, s.done]),
+    [['Acheter la peinture', false], ['Poncer', false], ['Ranger', false]]);
+  const bullets = () => $$(`[data-subtasks="${task.id}"] li`).map(li => li.textContent);
+  assert.deepEqual(bullets(), ['Acheter la peinture', 'Poncer', 'Ranger']);
+  const chip = () => $(`[data-task-id="${task.id}"] [title="Sous-tâches terminées"]`).textContent;
+  assert.equal(chip(), '0/3');
+
+  // Checking a bullet on the board saves it and keeps the focus on it.
+  const second = task.subtasks[1];
+  const box = () => $(`[data-action="toggle-subtask"][data-subtask-id="${second.id}"]`);
+  box().click();
+  assert.equal(box().getAttribute('aria-checked'), 'true');
+  assert.equal(dom.window.document.activeElement, box());
+  assert.equal(chip(), '1/3');
+  await settle();
+  let saved = (await serverState()).tasks.find(t => t.id === task.id);
+  assert.deepEqual(saved.subtasks.map(s => s.done), [false, true, false]);
+
+  // The search also looks into sub-tasks.
+  const search = $('#search');
+  search.value = 'poncer';
+  search.dispatchEvent(new dom.window.Event('input'));
+  assert.deepEqual(orderOf(list), [task.id]);
+  search.value = '';
+  search.dispatchEvent(new dom.window.Event('input'));
+
+  // "Annuler" discards the changes made to the sub-tasks in the form.
+  $(`[data-action="edit-task"][data-id="${task.id}"]`).click();
+  assert.deepEqual($$('#tSubtasks [data-subtask-op="toggle"]').map(b => b.getAttribute('aria-checked')),
+    ['false', 'true', 'false']);
+  $('#tSubtasks [data-subtask-op="remove"]').click();
+  $('#taskModal [data-action="close-modal"]').click();
+  assert.equal(task.subtasks.length, 3);
+
+  // Editing: remove, rename, check, and blank names are dropped.
+  $(`[data-action="edit-task"][data-id="${task.id}"]`).click();
+  $('#tSubtasks [data-subtask-op="remove"]').click();
+  assert.equal(dom.window.document.activeElement, field);
+  const [poncer, ranger] = $$('#tSubtasks input');
+  typeInRow(poncer, 'Poncer les murs');
+  pressKey(poncer, 'Enter');
+  assert.ok(isOpen('taskModal'), 'Enter in a row does not submit the form');
+  assert.equal(dom.window.document.activeElement, field);
+  typeInRow(ranger, '  ');
+  $$('#tSubtasks [data-subtask-op="toggle"]')[1].click();
+  assert.equal($$('#tSubtasks [data-subtask-op="toggle"]')[1].getAttribute('aria-checked'), 'true');
+  $('#tSubmit').click();
+  assert.deepEqual(task.subtasks.map(s => [s.name, s.done]), [['Poncer les murs', true]]);
+
+  await settle();
+  saved = (await serverState()).tasks.find(t => t.id === task.id);
+  assert.deepEqual(saved.subtasks, [{ id: second.id, name: 'Poncer les murs', done: true }]);
+
+  // A finished task shows its sub-tasks without checkboxes.
+  $(`[data-action="toggle-done"][data-id="${task.id}"]`).click();
+  assert.deepEqual(bullets(), ['Poncer les murs']);
+  assert.equal($(`[data-action="toggle-subtask"][data-id="${task.id}"]`), null);
+  await settle();
+});
+
+test('the task form limits the number of sub-tasks', () => {
+  $('#lists [data-action="new-task"]').click();
+  const field = $('#tSubtaskNew');
+  for (let i = 0; i < 31; i += 1) {
+    field.value = `Étape ${i + 1}`;
+    pressKey(field, 'Enter');
+  }
+  assert.equal($$('#tSubtasks li').length, 30);
+  assert.equal(field.disabled, true);
+  assert.equal($('#tSubtaskAdd').disabled, true);
+  $('#taskModal [data-action="close-modal"]').click();
+
+  // A new form starts empty.
+  $('#lists [data-action="new-task"]').click();
+  assert.equal($$('#tSubtasks li').length, 0);
+  assert.equal(field.disabled, false);
+  $('#taskModal [data-action="close-modal"]').click();
+});
+
 test('"Tout effacer" keeps a single default tab', async () => {
   $('header [data-action="reset-all"]').click();
   assert.equal($('#cBody').textContent, 'Onglets, listes, tâches et historique seront remis à zéro.');

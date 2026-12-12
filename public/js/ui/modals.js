@@ -7,6 +7,7 @@ import {
   TAB_NAME_MAX_LENGTH
 } from '../constants.js';
 import { activeLists, findTab, setTaskList, setTaskStatus, state } from '../state.js';
+import { addSubtask, cleanSubtasks, MAX_SUBTASKS, SUBTASK_NAME_MAX_LENGTH, subtasksOf } from '../subtasks.js';
 import { persist } from '../sync.js';
 import { cleanTabName } from '../tabs.js';
 import { quickWinScore } from '../taskOrder.js';
@@ -33,8 +34,12 @@ let tabFormFromManager = false;
 /** @type {(() => void) | null} */
 let pendingConfirm = null;
 
-/** Values of the segmented controls of the task form. */
-const taskForm = { criticality: DEFAULT_CRITICALITY, status: 'todo' };
+/**
+ * Values of the task form that are not plain fields: segmented controls and
+ * the sub-tasks being edited (a copy, so that "Annuler" discards changes).
+ * @type {{ criticality: number, status: string, subtasks: import('../subtasks.js').Subtask[] }}
+ */
+const taskForm = { criticality: DEFAULT_CRITICALITY, status: 'todo', subtasks: [] };
 
 /* ───────── Generic modal handling ───────── */
 
@@ -115,6 +120,74 @@ function renderTaskSegments() {
   });
 }
 
+/* ───────── Sub-task editor ───────── */
+
+/** Renders the editable rows of the sub-tasks: checkbox, name field, remove button. */
+function renderSubtaskEditor() {
+  byId('tSubtasks').innerHTML = taskForm.subtasks.map((item, index) => {
+    const id = escapeHtml(item.id);
+    const label = `Sous-tâche ${index + 1}`;
+    return `<li class="flex items-center gap-1.5" data-subtask-id="${id}">`
+      + `<button type="button" data-subtask-op="toggle" role="checkbox" aria-checked="${item.done}"`
+      + ` aria-label="${item.done ? 'Décocher' : 'Cocher'} la sous-tâche ${index + 1}"`
+      + ` class="subtask-box ml-1${item.done ? ' subtask-box-done' : ''}">${item.done ? svgIcon(ICONS.check, 9) : ''}</button>`
+      + `<input data-subtask-op="rename" value="${escapeHtml(item.name)}" maxlength="${SUBTASK_NAME_MAX_LENGTH}"`
+      + ` aria-label="${label}" class="subtask-input${item.done ? ' text-muted line-through' : ''}">`
+      + `<button type="button" data-subtask-op="remove" aria-label="Supprimer la sous-tâche ${index + 1}"`
+      + ' title="Supprimer la sous-tâche" class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted transition hover:bg-rose-500/10 hover:text-rose-600">'
+      + `${svgIcon(ICONS.trash, 13)}</button></li>`;
+  }).join('');
+  const full = taskForm.subtasks.length >= MAX_SUBTASKS;
+  byId('tSubtaskNew').disabled = full;
+  byId('tSubtaskAdd').disabled = full;
+  byId('tSubtaskNew').placeholder = full
+    ? `${MAX_SUBTASKS} sous-tâches au maximum`
+    : 'Ajouter une sous-tâche puis Entrée';
+}
+
+/** Adds the text of the "new sub-task" field as an item, and empties it. */
+function addSubtaskFromField() {
+  const field = byId('tSubtaskNew');
+  const next = addSubtask(taskForm.subtasks, field.value, createId);
+  if (next === taskForm.subtasks) return;
+  taskForm.subtasks = next;
+  field.value = '';
+  renderSubtaskEditor();
+}
+
+/** Checkbox and remove buttons of the sub-task rows. */
+function onSubtaskEditorClick(event) {
+  const button = event.target.closest('button[data-subtask-op]');
+  if (!button) return;
+  const id = button.closest('[data-subtask-id]').dataset.subtaskId;
+  if (button.dataset.subtaskOp === 'remove') {
+    taskForm.subtasks = taskForm.subtasks.filter(item => item.id !== id);
+    renderSubtaskEditor();
+    byId('tSubtaskNew').focus();
+    return;
+  }
+  const item = taskForm.subtasks.find(s => s.id === id);
+  item.done = !item.done;
+  renderSubtaskEditor();
+  byId('tSubtasks').querySelector(`[data-subtask-id="${CSS.escape(id)}"] [data-subtask-op="toggle"]`).focus();
+}
+
+/** Typing in a row renames its item (blank names are dropped on save). */
+function onSubtaskEditorInput(event) {
+  const input = event.target.closest('input[data-subtask-op="rename"]');
+  if (!input) return;
+  const item = taskForm.subtasks.find(s => s.id === input.closest('[data-subtask-id]').dataset.subtaskId);
+  item.name = input.value;
+}
+
+/** Enter adds an item (new field) or moves to the new field (rows) instead of submitting the form. */
+function onSubtaskKeyDown(event) {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  if (event.target.id === 'tSubtaskNew') addSubtaskFromField();
+  else byId('tSubtaskNew').focus();
+}
+
 /** Tells the user, while filling the form, that the task will be a quick win. */
 function renderQuickWinHint() {
   const hint = byId('tHint');
@@ -152,8 +225,11 @@ export function openTaskModal({ listId, task } = {}) {
   byId('tDur').value = task?.duration ?? DEFAULT_DURATION;
   taskForm.criticality = task ? Number(task.criticality) : DEFAULT_CRITICALITY;
   taskForm.status = task?.status ?? 'todo';
+  taskForm.subtasks = subtasksOf(task).map(item => ({ ...item }));
+  byId('tSubtaskNew').value = '';
 
   renderTaskSegments();
+  renderSubtaskEditor();
   renderQuickWinHint();
   openModal('taskModal', 'tName');
   // After openModal: the dialog is laid out, so the text can be measured.
@@ -167,9 +243,12 @@ function submitTaskForm(event) {
     byId('tName').focus();
     return;
   }
+  // Text typed in the "new sub-task" field without pressing Enter is kept too.
+  addSubtaskFromField();
   const fields = {
     name,
     description: byId('tDesc').value.trim(),
+    subtasks: cleanSubtasks(taskForm.subtasks),
     duration: byId('tDur').value,
     criticality: taskForm.criticality
   };
@@ -311,6 +390,14 @@ export function initModals() {
   byId('tDur').addEventListener('change', renderQuickWinHint);
   // Typing, pasting or pressing Enter in the description grows the field.
   byId('tDesc').addEventListener('input', event => autoGrowTextarea(event.target));
+  byId('tSubtasks').addEventListener('click', onSubtaskEditorClick);
+  byId('tSubtasks').addEventListener('input', onSubtaskEditorInput);
+  byId('tSubtasks').addEventListener('keydown', onSubtaskKeyDown);
+  byId('tSubtaskNew').addEventListener('keydown', onSubtaskKeyDown);
+  byId('tSubtaskAdd').addEventListener('click', () => {
+    addSubtaskFromField();
+    byId('tSubtaskNew').focus();
+  });
 
   byId('cOk').addEventListener('click', () => {
     const confirmed = pendingConfirm;

@@ -326,6 +326,36 @@ button.drag-handle:not(:disabled) { cursor: grab; }
 .progress-dot { width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--muted) / .6); }
 .progress-toggle[aria-pressed="true"] .progress-dot { background: currentColor; }
 
+/* ---------- Sub-task checkboxes (bullets under a task) ---------- */
+.subtask-box {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border-radius: 4px;
+  border: 1.5px solid rgb(var(--muted) / .55);
+  color: #fff;
+  transition: background .15s, border-color .15s;
+}
+button.subtask-box:hover { border-color: rgb(var(--ok)); }
+.subtask-box-done { border-color: rgb(var(--ok)); background: rgb(var(--ok)); }
+
+/* Sub-task rows of the task dialog. */
+.subtask-input {
+  min-width: 0;
+  flex: 1;
+  height: 2.25rem;
+  border-radius: .6rem;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 0 .5rem;
+  font-size: 13.5px;
+}
+.subtask-input:hover { border-color: rgb(var(--line)); }
+.subtask-input:focus { border-color: rgb(var(--accent)); background: rgb(var(--canvas)); }
+
 /* ---------- Authentication screen ---------- */
 /* While logged out, only the auth screen is visible. */
 body.auth-locked > header,

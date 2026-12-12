@@ -6,13 +6,15 @@
 import { QUICK_WIN_THRESHOLD, MAX_QUICK_WINS, STORAGE_KEYS } from './constants.js';
 import { normalizeTabs, tabAfterRemoval } from './tabs.js';
 import { hasManualOrder, insertTask, isAutomaticOrder, quickWinScore, sortTasks } from './taskOrder.js';
+import { subtasksOf } from './subtasks.js';
 import { readStorageJson, writeStorage } from './utils.js';
 
 /**
  * @typedef {import('./tabs.js').Tab} Tab
  * @typedef {{ id: string, tabId: string, name: string, archived: boolean, archivedAt: number|null,
  *   createdAt: number }} List
- * @typedef {{ id: string, listId: string, name: string, description: string, duration: string,
+ * @typedef {import('./subtasks.js').Subtask} Subtask
+ * @typedef {{ id: string, listId: string, name: string, description: string, subtasks?: Subtask[], duration: string,
  *   criticality: number, status: 'todo'|'doing'|'done', position: number|null, createdAt: number, completedAt: number|null }} Task
  */
 
@@ -179,7 +181,8 @@ export function matchesFilters(task) {
   if (state.filter !== 'all' && task.status !== state.filter) return false;
   const query = state.search.trim().toLowerCase();
   if (!query) return true;
-  return `${task.name} ${task.description || ''}`.toLowerCase().includes(query);
+  const subtaskNames = subtasksOf(task).map(item => item.name).join(' ');
+  return `${task.name} ${task.description || ''} ${subtaskNames}`.toLowerCase().includes(query);
 }
 
 /** Tasks of a list shown on screen, in display order. */
